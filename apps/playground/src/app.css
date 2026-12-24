@@ -1,0 +1,91 @@
+:root {
+	--pine: #1d5047;
+	--pine-deep: #0f3731;
+	--ink: #17332f;
+	--ink-soft: #4b6762;
+	--mist: #dbe7e4;
+	--sun: #ffb21a;
+	color-scheme: light;
+	font-family: 'Familjen Grotesk Variable', system-ui, sans-serif;
+	line-height: 1.4;
+	color: var(--ink);
+	background: var(--pine);
+}
+
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+}
+
+body {
+	margin: 0;
+}
+
+h2 {
+	margin: 0 0 0.6rem;
+	font-size: 1.25rem;
+	line-height: 1.2;
+}
+
+button,
+input,
+select {
+	font: inherit;
+	color: inherit;
+}
+
+button,
+select,
+input:not([type='checkbox']) {
+	min-height: 2.5rem;
+	padding: 0.35rem 0.8rem;
+	border: 1px solid #8ba6a0;
+	border-radius: 8px;
+	background: #fff;
+}
+
+button {
+	font-weight: 600;
+	cursor: pointer;
+}
+
+button:hover:not(:disabled) {
+	background: var(--mist);
+}
+
+button:disabled {
+	opacity: 0.5;
+	cursor: not-allowed;
+}
+
+button.primary {
+	min-height: 3rem;
+	padding-inline: 1.5rem;
+	border-color: transparent;
+	background: var(--sun);
+	color: var(--ink);
+	font-size: 1.1rem;
+}
+
+button.primary:hover {
+	background: #ffc655;
+}
+
+input[type='checkbox'] {
+	width: 1.1rem;
+	height: 1.1rem;
+	accent-color: var(--pine);
+}
+
+:focus-visible {
+	outline: 3px solid var(--sun);
+	outline-offset: 2px;
+	box-shadow: 0 0 0 2px var(--ink);
+}
+
+.hint {
+	margin: 0.6rem 0;
+	color: var(--ink-soft);
+	text-wrap: pretty;
+}

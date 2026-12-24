@@ -1,0 +1,15 @@
+{
+  "name": "hand-tracker",
+  "private": true,
+  "type": "module",
+  "workspaces": ["packages/*", "apps/*"],
+  "scripts": {
+    "assets": "bun scripts/fetch-assets.ts",
+    "dev": "bun run assets && bun run --cwd apps/playground dev",
+    "build": "bun run assets && bun run --cwd apps/playground build",
+    "preview": "bun run --cwd apps/playground preview",
+    "test": "bun test packages",
+    "pinch-report": "bun scripts/pinch-report.ts",
+    "check": "bun run --cwd packages/core check && bun run --cwd apps/playground check"
+  }
+}

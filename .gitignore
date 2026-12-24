@@ -1,0 +1,14 @@
+node_modules
+.DS_Store
+.env
+.env.*
+!.env.example
+.svelte-kit
+build
+*.timestamp-*
+
+# Pinch test recordings
+recordings
+
+# Downloaded by scripts/fetch-assets.ts
+apps/playground/static/mediapipe
