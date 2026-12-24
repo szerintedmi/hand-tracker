@@ -11,6 +11,7 @@
 	const PAGES = [
 		{ path: '/', label: 'Tracker' },
 		{ path: '/draw', label: 'Draw' },
+		{ path: '/pond', label: 'Pond' },
 		{ path: '/pinch-test', label: 'Pinch test' }
 	] as const;
 </script>
@@ -31,6 +32,10 @@
 		height: 100dvh;
 	}
 	nav {
+		/* Above pages that fill the window. */
+		position: relative;
+		z-index: 1;
+		justify-self: start;
 		display: flex;
 		gap: 1.5rem;
 		padding: 0.9rem 1.25rem 0;

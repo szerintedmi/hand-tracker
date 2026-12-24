@@ -8,7 +8,7 @@
     "dev": "bun run assets && bun run --cwd apps/playground dev",
     "build": "bun run assets && bun run --cwd apps/playground build",
     "preview": "bun run --cwd apps/playground preview",
-    "test": "bun test packages",
+    "test": "bun test packages apps",
     "pinch-report": "bun scripts/pinch-report.ts",
     "check": "bun run --cwd packages/core check && bun run --cwd apps/playground check"
   }
