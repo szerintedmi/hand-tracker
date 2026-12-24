@@ -13,7 +13,30 @@ bun run build    # static site in apps/playground/build
 ## Layout
 
 - `packages/core`: the tracker. Plain TypeScript with no framework, so it works with Canvas, Three.js, Svelte or anything else.
-- `apps/playground`: SvelteKit app with the live tracker (`/`) and an example experiment (`/draw`).
+- `apps/playground`: SvelteKit app with the live tracker (`/`), an example experiment (`/draw`) and a music game (`/pond`).
+
+## Pond
+
+Draw on water with your hands, and every shape becomes a loop of music. It also works with a mouse, without a camera.
+
+| Do this | With hands | With a mouse |
+| --- | --- | --- |
+| Draw a shape | Pinch and draw | Press and draw |
+| Add a beat | Tap thumb and finger together on open water | Click open water |
+| Pluck a line | Sweep a straight finger through it | Sweep the pointer through it |
+| Change its rhythm | Tap it | Click it |
+| Move it | Close your hand on it, or pinch its line, and carry | Drag |
+| Make it softer or brighter | Hold it and twist your wrist | Scroll over it |
+| Change its instrument | Carry it over a colour | Drag it over a colour |
+| Stretch and turn it | Hold it with both hands | |
+| Remove it | Drop it in the bin that appears while you carry | The same, or right-click, or Delete |
+| Clear everything | Pinch the Clear button | Click it |
+
+Corners set the rhythm, height sets the notes, and size sets how long a loop takes. Notes always come from the current chord, so nothing sounds wrong. Space pauses and Z undoes.
+
+A pinch has to be firm and last a moment before it draws, and longer if the hand is moving, so moving your hands around leaves no marks. A hand coming into view is ignored until it has been seen open, because it often looks pinched while only part of it is visible. The limits are at the top of `pond.ts`.
+
+The code is in `apps/playground/src/lib/pond`: `geometry.ts` cleans up strokes, `music.ts` picks notes, `pond.ts` handles gestures, `band.ts` keeps time, `synth.ts` makes the sound, `water.ts` simulates the surface and `paint.ts` draws the ink. The first three have no browser code and are covered by tests.
 
 ## Adding a game
 
