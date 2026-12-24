@@ -20,6 +20,19 @@
 	/** `draw` runs once per screen refresh, on a cleared canvas laid exactly over the video. */
 	let { draw }: { draw: (scene: Scene) => void } = $props();
 
+	let fit: HTMLElement;
+	let fullscreenElement = $state<Element | null>(null);
+	const fullscreen = $derived(!!fullscreenElement);
+	const fullscreenLabel = $derived(fullscreen ? 'Exit full screen' : 'Full screen');
+
+	async function toggleFullscreen() {
+		try {
+			await (document.fullscreenElement ? document.exitFullscreen() : fit.requestFullscreen());
+		} catch (error) {
+			console.error(error);
+		}
+	}
+
 	const video: Attachment = (node) => {
 		node.append(session.video);
 		// Moving a video in the page pauses it.
@@ -53,7 +66,9 @@
 	};
 </script>
 
-<div class="fit">
+<svelte:document bind:fullscreenElement />
+
+<div class="fit" bind:this={fit}>
 	<div class="stage" style:--aspect={session.aspect}>
 		<div class={['video', { mirrored: session.mirror, hidden: session.status === 'idle' }]} {@attach video}></div>
 		<canvas {@attach canvas}></canvas>
@@ -73,6 +88,15 @@
 				{/if}
 			</div>
 		{/if}
+
+		<!-- Not every browser allows this: iPhones only do it for plain videos. -->
+		{#if document.fullscreenEnabled}
+			<button class="fullscreen" aria-label={fullscreenLabel} title={fullscreenLabel} onclick={toggleFullscreen}>
+				<svg viewBox="0 0 24 24" aria-hidden="true">
+					<path d={fullscreen ? 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5' : 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5'} />
+				</svg>
+			</button>
+		{/if}
 	</div>
 </div>
 
@@ -83,6 +107,12 @@
 		place-items: center;
 		width: 100%;
 		height: 100%;
+	}
+	.fit:fullscreen {
+		background: var(--pine-deep);
+	}
+	.fit:fullscreen .stage {
+		border-radius: 0;
 	}
 	.stage {
 		position: relative;
@@ -133,5 +163,22 @@
 	.cover .small {
 		max-width: none;
 		font-size: 0.95rem;
+	}
+	.fullscreen {
+		position: absolute;
+		right: 0.75rem;
+		bottom: 0.75rem;
+		display: grid;
+		place-items: center;
+		width: 2.5rem;
+		padding: 0;
+	}
+	.fullscreen svg {
+		width: 1.4rem;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 2;
+		stroke-linecap: round;
+		stroke-linejoin: round;
 	}
 </style>
