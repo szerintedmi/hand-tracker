@@ -52,6 +52,6 @@ export function demoHand(time: number, middle: Vec, scale: number): { ink: InkId
 	const point = place(at);
 	return {
 		ink: move.ink,
-		pointer: { id: 0, ...point, down: t >= 0 && t < 1, firmness: 1, speed: 0, certain: true, steady: true, tips: [], roll: 0, fist: false, palm: point }
+		pointer: { id: 0, ...point, down: t >= 0 && t < 1, firmness: 1, speed: 0, certain: true, view: 'whole', steady: true, tips: [], roll: 0, fist: false, palm: point }
 	};
 }

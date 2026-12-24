@@ -55,6 +55,8 @@
 	let count = $state(0);
 	let canUndo = $state(false);
 	let handless = $state(false);
+	/** The only hands in view haven't been seen open yet, so nothing they do counts. */
+	let closed = $state(false);
 	let carrying = $state(false);
 	let binning = $state(false);
 	let waterFailed = $state(false);
@@ -66,6 +68,7 @@
 	let painter: Painter | null = null;
 	let demoTime = 0;
 	let sinceHand = 0;
+	let sinceReady = 0;
 
 	const pond = new Pond(onEvent, press, over);
 	const band = new Band(pond, untrack(() => mood));
@@ -220,7 +223,7 @@
 
 	function mousePointers(): Pointer[] {
 		return [...mice].map(([id, { x, y, down, touch }]) => ({
-			id: -1 - id, x, y, down, firmness: 1, speed: 0, certain: true, steady: true, tips: touch ? [] : [{ x, y }], roll: 0, fist: false, palm: { x, y }
+			id: -1 - id, x, y, down, firmness: 1, speed: 0, certain: true, view: 'whole', steady: true, tips: touch ? [] : [{ x, y }], roll: 0, fist: false, palm: { x, y }
 		}));
 	}
 
@@ -353,6 +356,8 @@
 			const hands = session.tracker ? handPointers(session.tracker.frame, aspect) : [];
 			sinceHand = hands.length ? 0 : sinceHand + dt;
 			handless = !withMouse && sinceHand > 2.5;
+			sinceReady = !hands.length || hands.some((hand) => pond.isReady(hand)) ? 0 : sinceReady + dt;
+			closed = sinceReady > 1.2;
 			pointers = [...hands, ...mousePointers()];
 		} else {
 			demoTime += dt;
@@ -444,6 +449,8 @@
 			<p class="lesson" role="status">
 				{#if handless}
 					Hold up a hand where the camera can see it.
+				{:else if closed}
+					Open your hand wide to begin.
 				{:else if lesson}
 					{withMouse ? lesson.mouse : lesson.hands}
 				{/if}

@@ -34,7 +34,7 @@ Draw on water with your hands, and every shape becomes a loop of music. It also 
 
 Corners set the rhythm, height sets the notes, and size sets how long a loop takes. Notes always come from the current chord, so nothing sounds wrong. Space pauses and Z undoes.
 
-A pinch has to be firm and last a moment before it draws, and longer if the hand is moving, so moving your hands around leaves no marks. The limits are at the top of `pond.ts`.
+A pinch has to be firm and last a moment before it draws, and longer if the hand is moving, so moving your hands around leaves no marks. A hand coming into view is ignored until it has been seen open, because it often looks pinched while only part of it is visible. The limits are at the top of `pond.ts`.
 
 The code is in `apps/playground/src/lib/pond`: `geometry.ts` cleans up strokes, `music.ts` picks notes, `pond.ts` handles gestures, `band.ts` keeps time, `synth.ts` makes the sound, `water.ts` simulates the surface and `paint.ts` draws the ink. The first three have no browser code and are covered by tests.
 

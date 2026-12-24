@@ -12,11 +12,13 @@ beforeEach(() => {
 const types = () => events.map((e) => e.type).filter((t) => t !== 'trace');
 
 const hand = (at: Vec, over: Partial<Pointer> = {}): Pointer => ({
-	id: 1, ...at, down: false, firmness: 1, speed: 0, certain: true, steady: true, tips: [], roll: 0, fist: false, palm: at, ...over
+	id: 1, ...at, down: false, firmness: 1, speed: 0, certain: true, view: 'whole', steady: true, tips: [], roll: 0, fist: false, palm: at, ...over
 });
 const wait = (seconds: number, ...pointers: Pointer[]) => {
 	for (let t = 0; t < seconds; t += DT) pond.update(pointers, DT, 0);
 };
+/** Shows an open hand for long enough to be listened to. */
+const arrive = (at: Vec, id = 1) => wait(0.2, hand(at, { id, certain: false, firmness: 0.2 }));
 function drag(points: Vec[], over: Partial<Pointer> = {}) {
 	for (const p of points) pond.update([hand(p, { down: true, ...over })], DT, 5);
 	pond.update([hand(points[points.length - 1], over)], DT, 5);
@@ -166,6 +168,7 @@ describe('with a loop', () => {
 
 	test('a hand closing inside it grabs it, a flicker doesn’t drop it, and opening lets go', () => {
 		const at = (x: number, fist = true) => hand({ x, y: 0.5 }, { certain: false, fist });
+		arrive({ x: 0, y: 0.5 });
 		pond.update([at(0)], DT, 0);
 		pond.update([at(0.2)], DT, 0);
 		wait(0.1, at(0.2, false));
@@ -189,6 +192,7 @@ describe('with a loop', () => {
 	});
 
 	test('a fist closed on open water does nothing, even when it passes over a shape', () => {
+		arrive({ x: 0.7, y: 0.5 });
 		wait(0.2, hand({ x: 0.7, y: 0.5 }, { fist: true, down: true, certain: false }));
 		wait(0.5, hand({ x: 0, y: 0.5 }, { fist: true, down: true, certain: false }));
 		wait(0.2, hand({ x: 0, y: 0.5 }));
@@ -232,6 +236,7 @@ describe('with a loop', () => {
 describe('a pinch that isn’t certain', () => {
 	const pinch = (at: Vec, over: Partial<Pointer> = {}) => hand(at, { down: true, certain: false, ...over });
 	const spot = { x: 0.6, y: 0.5 };
+	beforeEach(() => arrive(spot));
 
 	test('leaves nothing when it is loose, brief, or made while sweeping past', () => {
 		wait(1, pinch(spot, { firmness: 0.88 }));
@@ -255,5 +260,56 @@ describe('a pinch that isn’t certain', () => {
 		wait(0.25, pinch(spot));
 		pond.update([hand(spot)], DT, 0);
 		expect(pond.shapes[0].kind).toBe('drop');
+	});
+});
+
+describe('a hand coming into view', () => {
+	const low = { x: 0, y: 0.8 };
+	const seen = (over: Partial<Pointer> = {}, at = low) => hand(at, { certain: false, ...over });
+
+	test('is ignored while it looks pinched or closed, until it has been open', () => {
+		drag(circle());
+		events = [];
+		wait(1, seen({ down: true, view: 'part' }));
+		wait(1, seen({ fist: true, view: 'part' }, { x: 0, y: 0.5 }));
+		expect(types()).toEqual([]);
+		arrive(low);
+		wait(0.5, seen({ down: true }));
+		wait(0.1, seen({ firmness: 0.2 }));
+		expect(types()).toEqual(['drawn']);
+	});
+
+	test('doesn’t count as open while its knuckles are still out of view', () => {
+		wait(1, seen({ firmness: 0.1, view: 'edge' }));
+		wait(1, seen({ down: true }));
+		expect(pond.strokes).toHaveLength(0);
+	});
+
+	test('has to open again after leaving past the edge', () => {
+		arrive(low);
+		wait(0.2, seen({ firmness: 0.2, view: 'edge' }));
+		wait(1, seen({ down: true }));
+		expect(pond.strokes).toHaveLength(0);
+		arrive(low);
+		wait(0.1, seen({ firmness: 0.2, view: 'edge' }));
+		wait(0.1);
+		wait(1, seen({ down: true, id: 2 }));
+		expect(pond.strokes).toHaveLength(0);
+	});
+
+	test('carries on at once if it was only lost for a moment', () => {
+		arrive(low);
+		wait(0.5, seen({ down: true }));
+		wait(0.2);
+		wait(0.3, seen({ down: true, id: 2 }, { x: 0.15, y: 0.8 }));
+		expect(pond.strokes).toHaveLength(1);
+	});
+
+	test('needs a longer pinch while partly out of view', () => {
+		arrive(low);
+		wait(0.25, seen({ down: true, view: 'part' }));
+		expect(pond.strokes).toHaveLength(0);
+		wait(0.2, seen({ down: true, view: 'part' }));
+		expect(pond.strokes).toHaveLength(1);
 	});
 });

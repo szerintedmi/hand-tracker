@@ -16,6 +16,8 @@ export interface Pointer {
 	speed: number;
 	/** A mouse button is always meant. A pinch might be fingers passing close together, so it has to prove itself. */
 	certain: boolean;
+	/** How much of the hand the camera sees. The rest is guesswork: `edge` means even the knuckles are out of view. */
+	view: 'whole' | 'part' | 'edge';
 	/** False while the position can't be trusted. Nothing moves until it can. */
 	steady: boolean;
 	/** Tips of the straight fingers, which pluck whatever they sweep through. Null for a curled finger. */
@@ -84,6 +86,17 @@ const START_SPEED = 0.7;
 const MOVING_PROOF_SECONDS = 0.3;
 /** Fast movement blurs the fingers, so a pinch that was firm even briefly also counts once it has lasted this long. */
 const LASTING_SECONDS = 0.4;
+/** The same for a hand that is partly out of view, whose fingers are less certain. */
+const PART_PROOF_SECONDS = 0.35;
+/**
+ * A hand coming into view often looks pinched until all of it is there. So each hand has to be seen open, looser
+ * than `OPEN` for this long, before it can do anything.
+ */
+const OPEN = 0.65;
+const OPEN_SECONDS = 0.15;
+/** A hand that turns up this soon and this near to where one was lost is the same hand, and needn't open again. */
+const LOST_SECONDS = 0.8;
+const LOST_DISTANCE = 0.3;
 /** Tracking flickers, so a fist may open for a moment without dropping what it holds. */
 const FIST_GRACE = 0.15;
 const MOST_SHAPES = 24;
@@ -110,6 +123,10 @@ export class Pond {
 	ink: InkId = INKS[0].id;
 	time = 0;
 	private actions = new Map<number, Action>();
+	/** Seconds each hand has been seen open, by pointer. */
+	private opened = new Map<number, number>();
+	private seen = new Map<number, Pointer>();
+	private lost: { at: Vec; time: number }[] = [];
 	private tips = new Map<string, { at: Vec; time: number }>();
 	private plucked = new Map<string, number>();
 	private past: SavedShape[][] = [];
@@ -131,6 +148,11 @@ export class Pond {
 	/** Lines being drawn right now. */
 	get strokes(): { stroke: Vec[]; ink: InkId }[] {
 		return [...this.actions.values()].flatMap((a) => (a.type === 'draw' ? [a] : []));
+	}
+
+	/** Whether a hand has been seen open since it came into view. Until then it is ignored. */
+	isReady(pointer: Pointer): boolean {
+		return pointer.certain || (this.opened.get(pointer.id) ?? 0) >= OPEN_SECONDS;
 	}
 
 	heldBy(id: number): Shape | null {
@@ -170,10 +192,12 @@ export class Pond {
 	/** `step` is where the music is, for shapes that remember when they were made. */
 	update(pointers: Pointer[], dt: number, step: number) {
 		this.time += dt;
+		this.watch(pointers, dt);
 		for (const [id] of this.actions) if (!pointers.some((p) => p.id === id)) this.release(id);
 		for (const key of this.tips.keys()) if (!pointers.some((p) => key.startsWith(`${p.id}:`))) this.tips.delete(key);
 
 		for (const pointer of pointers) {
+			if (!this.isReady(pointer)) continue;
 			this.pluck(pointer);
 			const action = this.actions.get(pointer.id);
 			if (action?.type === 'hold') {
@@ -210,11 +234,39 @@ export class Pond {
 		return shape.points.map((p, i) => mix(shape.raw![i], p, eased));
 	}
 
+	/** Keeps track of which hands have been seen open. */
+	private watch(pointers: Pointer[], dt: number) {
+		this.lost = this.lost.filter(({ time }) => this.time - time < LOST_SECONDS);
+		for (const [id, last] of this.seen) {
+			if (pointers.some((p) => p.id === id)) continue;
+			// A hand that left past the edge is a new arrival when it returns, unless it was cut off in the middle of something.
+			if (this.isReady(last) && (last.view === 'whole' || this.actions.has(id))) this.lost.push({ at: last.palm, time: this.time });
+			this.seen.delete(id);
+			this.opened.delete(id);
+		}
+		for (const pointer of pointers) {
+			const { id, palm, view, down, fist, steady, firmness } = pointer;
+			if (!this.seen.has(id)) {
+				const same = this.lost.findIndex(({ at }) => dist(at, palm) < LOST_DISTANCE);
+				if (same >= 0) {
+					this.lost.splice(same, 1);
+					this.opened.set(id, OPEN_SECONDS);
+				}
+			}
+			this.seen.set(id, pointer);
+			if (view === 'edge' && !this.actions.has(id)) this.opened.delete(id);
+			else if (!this.isReady(pointer) && steady && !down && !fist && firmness < OPEN) {
+				this.opened.set(id, (this.opened.get(id) ?? 0) + dt);
+			}
+		}
+	}
+
 	private begin(pointer: Pointer, step: number) {
 		const at = { x: pointer.x, y: pointer.y };
 		if (pointer.certain) this.pinch(pointer, [at], this.time, step);
 		else {
-			const proof = pointer.speed < START_SPEED ? PROOF_SECONDS : MOVING_PROOF_SECONDS;
+			const proof =
+				pointer.view !== 'whole' ? PART_PROOF_SECONDS : pointer.speed < START_SPEED ? PROOF_SECONDS : MOVING_PROOF_SECONDS;
 			this.actions.set(pointer.id, { type: 'maybe', trail: [at], since: this.time, proof, firm: 0, step });
 		}
 	}
@@ -280,7 +332,7 @@ export class Pond {
 		if (action.type === 'maybe') {
 			action.trail.push({ x: pointer.x, y: pointer.y });
 			if (pointer.firmness >= FIRM) action.firm += dt;
-			const lasting = action.firm > 0 && this.time - action.since >= LASTING_SECONDS;
+			const lasting = pointer.view === 'whole' && action.firm > 0 && this.time - action.since >= LASTING_SECONDS;
 			if (lasting || action.firm >= action.proof) this.pinch(pointer, action.trail, action.since, action.step);
 			return;
 		}

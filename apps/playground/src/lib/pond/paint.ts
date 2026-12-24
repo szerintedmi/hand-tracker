@@ -31,7 +31,7 @@ export class Painter {
 		ctx.lineCap = ctx.lineJoin = 'round';
 
 		const hovered = new Set(
-			pointers.filter((p) => !p.down && p.steady).map((p) => pond.under(p)).filter((s) => s !== null)
+			pointers.filter((p) => !p.down && p.steady && pond.isReady(p)).map((p) => pond.under(p)).filter((s) => s !== null)
 		);
 		for (const shape of pond.fading) this.shape(pond, shape, step, false, still);
 		for (const shape of pond.shapes) this.gather(pond, shape);
@@ -260,6 +260,16 @@ export class Painter {
 		const colour = inkColour[pond.ink as InkId];
 		const held = pond.heldBy(pointer.id);
 		const at = { x: pointer.x, y: pointer.y };
+		if (!pond.isReady(pointer)) {
+			// Seen, but not listened to yet.
+			ctx.globalAlpha = 0.4;
+			ctx.strokeStyle = '#fff';
+			ctx.lineWidth = 0.0025;
+			ctx.beginPath();
+			ctx.arc(at.x, at.y, 0.014, 0, Math.PI * 2);
+			ctx.stroke();
+			return;
+		}
 		ctx.globalAlpha = 1;
 		if (pointer.fist && !held && !pond.isDrawing(pointer.id)) return;
 		if (held && pointer.fist) {
