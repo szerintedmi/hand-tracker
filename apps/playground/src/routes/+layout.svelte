@@ -12,6 +12,7 @@
 		{ path: '/', label: 'Tracker' },
 		{ path: '/draw', label: 'Draw' },
 		{ path: '/pond', label: 'Pond' },
+		{ path: '/sculpt', label: 'Sculpt' },
 		{ path: '/pinch-test', label: 'Pinch test' }
 	] as const;
 </script>
