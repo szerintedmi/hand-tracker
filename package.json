@@ -2,6 +2,7 @@
   "name": "hand-tracker",
   "private": true,
   "type": "module",
+  "packageManager": "bun@1.5.0",
   "workspaces": ["packages/*", "apps/*"],
   "scripts": {
     "assets": "bun scripts/fetch-assets.ts",
@@ -11,5 +12,8 @@
     "test": "bun test packages apps",
     "pinch-report": "bun scripts/pinch-report.ts",
     "check": "bun run --cwd packages/core check && bun run --cwd apps/playground check"
+  },
+  "devDependencies": {
+    "wrangler": "4.177.0"
   }
 }

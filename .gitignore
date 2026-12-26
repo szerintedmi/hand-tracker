@@ -12,3 +12,6 @@ recordings
 
 # Downloaded by scripts/fetch-assets.ts
 apps/playground/static/mediapipe
+
+# Wrangler cache
+.wrangler
