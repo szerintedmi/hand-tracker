@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { CELL, Volume } from '../src/lib/sculpt/volume.ts';
+import { CELL, N, Volume } from '../src/lib/sculpt/volume.ts';
 
 const lump = () => {
 	const volume = new Volume();
@@ -85,4 +85,14 @@ test('saving and loading gives the same clay', () => {
 	const copy = new Volume();
 	copy.load(volume.save());
 	expect(copy.amount()).toBeCloseTo(volume.amount(), 3);
+});
+
+test('clay worked right at the edge of its space leaves nothing floating there', () => {
+	const volume = new Volume();
+	volume.stick({ x: 0.8, y: 0, z: 0 }, 0.42);
+	for (let i = 0; i < 40; i++) volume.move({ x: 1, y: 0, z: 0 }, { x: 0.01, y: 0.02 * Math.sin(i), z: 0 }, 0.3);
+	// By the walls, every cell should be clear of the surface.
+	for (let z = 0; z < N; z++) {
+		for (let y = 0; y < N; y++) for (const x of [N - 4, N - 3]) if (volume.field[(z * N + y) * N + x] < CELL * 2) throw new Error(`near the surface at ${x}, ${y}, ${z}`);
+	}
 });

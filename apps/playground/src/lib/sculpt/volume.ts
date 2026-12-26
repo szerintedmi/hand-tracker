@@ -69,6 +69,9 @@ const KELVIN = (() => {
 	return { along, out };
 })();
 
+/** Cells along each wall of the block that stay empty. */
+const FENCE = 7;
+
 /**
  * The clay: for every cell of a block of space, how far it is from the surface. Negative is inside.
  * Unlike a mesh, this lets clay join, tear and be pulled any distance.
@@ -132,6 +135,7 @@ export class Volume {
 		});
 		this.warm.fill(0);
 		this.isWarm = true;
+		this.mass = null;
 		this.dirty = [WHOLE];
 	}
 
@@ -185,17 +189,20 @@ export class Volume {
 			);
 		});
 		this.repair(box);
+		this.fence(box);
 		this.dirty.push(box);
 	}
 
 	/** Joins a ball of new clay on. */
 	stick(centre: V3, radius: number) {
+		this.mass = null;
 		const box = this.around(centre, radius + BAND + CELL);
 		this.each(box, (i, x, y, z) => {
 			const ball = Math.hypot(x - centre.x, y - centre.y, z - centre.z) - radius;
 			this.field[i] = clamp(blend(this.field[i], ball, SEAM), -BAND, BAND);
 		});
 		this.repair(box);
+		this.fence(box);
 		this.dirty.push(box);
 	}
 
@@ -246,6 +253,30 @@ export class Volume {
 		}
 	}
 
+	/**
+	 * Keeps clay off the walls of the block. The outermost cells always say "far away", and next to clay that jump
+	 * would look like a surface to `repair`, and soon to the viewer.
+	 */
+	private fence({ x0, y0, z0, x1, y1, z1 }: Box) {
+		const { field } = this;
+		const past = (c: number) => Math.max(FENCE - c, c - (N - 1 - FENCE));
+		for (let z = z0; z < z1; z++) {
+			for (let y = y0; y < y1; y++) {
+				const beside = Math.max(past(z), past(y));
+				for (let x = x0; x < x1; x++) {
+					const out = Math.max(beside, past(x));
+					if (out < -1) {
+						// Nothing to do until the far side.
+						x = Math.max(x, Math.min(x1, N - 2 - FENCE) - 1);
+						continue;
+					}
+					const i = z * SLICE + y * ROW + x;
+					field[i] = Math.max(field[i], Math.min(BAND, (out + 0.5) * CELL));
+				}
+			}
+		}
+	}
+
 	/** Removes clay that has come off, keeping the largest piece. Returns whether there was any. */
 	tidy(): boolean {
 		// Pieces are found on every other cell, which is plenty.
@@ -278,6 +309,7 @@ export class Volume {
 			sizes.push(tail);
 		}
 		if (sizes.length <= 2) return false;
+		this.mass = null;
 		const keep = sizes.indexOf(Math.max(...sizes));
 		this.each(WHOLE, (i, _x, _y, _z, cx, cy, cz) => {
 			const id = piece[(cz >> 1) * M * M + (cy >> 1) * M + (cx >> 1)];
@@ -319,13 +351,43 @@ export class Volume {
 
 	private part = 0;
 
-	/** Lets clay that is still warm flow, evening itself out like a liquid. Does a slice of the block each time. */
-	flow(amount: number) {
-		if (!this.isWarm) return;
+	/** How warm it is between the centres of the coarse grid. */
+	private warmth(x: number, y: number, z: number): number {
+		const last = WARM_N - 1.001;
+		x = clamp(x, 0, last);
+		y = clamp(y, 0, last);
+		z = clamp(z, 0, last);
+		const [cx, cy, cz] = [x | 0, y | 0, z | 0];
+		const { warm } = this;
+		let sum = 0;
+		for (let k = 0; k < 8; k++) {
+			const [ox, oy, oz] = [k & 1, (k >> 1) & 1, k >> 2];
+			const share = (ox ? x - cx : 1 - x + cx) * (oy ? y - cy : 1 - y + cy) * (oz ? z - cz : 1 - z + cz);
+			sum += share * warm[((cz + oz) * WARM_N + cy + oy) * WARM_N + cx + ox];
+		}
+		return sum;
+	}
+
+	/** Filled cells, so that flowing doesn't lose any. Null until next measured. */
+	private mass: number | null = null;
+	private count = { filled: 0, surface: 0 };
+	/** How far the warm surface has to rise to make up for what was lost. */
+	private rise = 0;
+
+	/**
+	 * Lets clay that is still warm flow, evening itself out like a liquid. `sag` is where it sinks, in cells at a time;
+	 * the middle holds on, so the rest hangs from it. Does a slice of the block each time.
+	 */
+	flow(amount: number, sag: V3) {
+		if (!this.isWarm) {
+			this.mass = null;
+			this.rise = this.part = this.count.filled = this.count.surface = 0;
+			return;
+		}
+		const sagging = sag.x !== 0 || sag.y !== 0 || sag.z !== 0;
 		const parts = 8;
 		const deep = N / parts;
-		this.part = (this.part + 1) % parts;
-		const { field, warm } = this;
+		const { field, warm, rise, count } = this;
 		const ratio = N / WARM_N;
 		let changed: Box | null = null;
 		const z0 = this.part * deep;
@@ -335,15 +397,34 @@ export class Volume {
 					const heat = warm[(bz * WARM_N + by) * WARM_N + bx];
 					if (heat < 0.02) continue;
 					const box = {
-						x0: Math.max(1, bx * ratio), y0: Math.max(1, by * ratio), z0: Math.max(1, bz * ratio),
-						x1: Math.min(N - 1, (bx + 1) * ratio), y1: Math.min(N - 1, (by + 1) * ratio), z1: Math.min(N - 1, (bz + 1) * ratio)
+						x0: Math.max(2, bx * ratio), y0: Math.max(2, by * ratio), z0: Math.max(2, bz * ratio),
+						x1: Math.min(N - 2, (bx + 1) * ratio), y1: Math.min(N - 2, (by + 1) * ratio), z1: Math.min(N - 2, (bz + 1) * ratio)
 					};
 					const share = Math.min(0.9, amount * heat);
 					for (let z = box.z0; z < box.z1; z++) {
 						for (let y = box.y0; y < box.y1; y++) {
 							for (let i = z * SLICE + y * ROW + box.x0, end = i + box.x1 - box.x0; i < end; i++) {
-								const near = (field[i - 1] + field[i + 1] + field[i - ROW] + field[i + ROW] + field[i - SLICE] + field[i + SLICE]) / 6;
-								field[i] += (near - field[i]) * share;
+								const d = field[i];
+								const l = field[i - 1];
+								const r = field[i + 1];
+								const b = field[i - ROW];
+								const t = field[i + ROW];
+								const n = field[i - SLICE];
+								const f = field[i + SLICE];
+								let next = d + ((l + r + b + t + n + f) / 6 - d) * share;
+								if (sagging && d < BAND && d > -BAND) {
+									// Blended between blocks, or their edges would show. Takes the value from upstream.
+									const x = i - z * SLICE - y * ROW;
+									const far = Math.sqrt((x - N / 2) ** 2 + (y - N / 2) ** 2 + (z - N / 2) ** 2) * CELL;
+									const hang = this.warmth(x / ratio - 0.375, y / ratio - 0.375, z / ratio - 0.375) * clamp((far - 0.3) / 0.5, 0, 1);
+									const sx = sag.x * hang;
+									const sy = sag.y * hang;
+									const sz = sag.z * hang;
+									next -= sx * (sx > 0 ? d - l : r - d) + sy * (sy > 0 ? d - b : t - d) + sz * (sz > 0 ? d - n : f - d);
+								}
+								if (next < CELL * 3 && next > -CELL * 3) next -= rise;
+								field[i] = clamp(next, -BAND, BAND);
+								if (next < CELL && next > -CELL) count.surface++;
 							}
 						}
 					}
@@ -357,6 +438,14 @@ export class Volume {
 			}
 		}
 		if (changed) this.dirty.push(changed);
+
+		for (let i = z0 * SLICE, end = (z0 + deep) * SLICE; i < end; i++) count.filled += filled(field[i]);
+		this.part = (this.part + 1) % parts;
+		if (this.part) return;
+		this.mass ??= count.filled;
+		// The surface is two cells thick here.
+		this.rise = clamp(((this.mass - count.filled) * 2 * CELL) / Math.max(200, count.surface), -CELL * 0.15, CELL * 0.15);
+		count.filled = count.surface = 0;
 	}
 
 	/** A compact copy, for undoing and saving. */
@@ -367,8 +456,10 @@ export class Volume {
 	}
 
 	load(copy: Int16Array) {
+		this.mass = null;
 		for (let i = 0; i < copy.length; i++) this.field[i] = (copy[i] / 32767) * BAND;
 		this.dirty = [WHOLE];
+		this.fence(WHOLE);
 	}
 
 	/** Cells within reach of a spot. The outermost cells stay empty, so the clay always has a surface. */

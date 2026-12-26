@@ -46,6 +46,10 @@ uniform vec3 lit;
 uniform vec3 dark;
 /** How much of each material: clay, wax, metal, lava. They fade into each other. */
 uniform vec4 look;
+uniform float slime;
+/** Size of the camera picture relative to the window, and how strongly it shows behind the clay. */
+uniform vec2 cover;
+uniform float ghost;
 uniform int lumps;
 uniform vec4 lump[${MOST_LUMPS}];
 /** Balls that stand in for the hands when working out their shadows. */
@@ -125,7 +129,18 @@ float layers(vec3 p) {
 
 vec3 wall(vec2 at) {
 	float glow = smoothstep(1.15, 0.0, distance((at - vec2(0.42, 0.62)) * vec2(aspect * 0.75, 1.0), vec2(0.0)));
-	return mix(dark, lit, glow * glow * 0.85);
+	vec3 c = mix(dark, lit, glow * glow * 0.85);
+	if (ghost * seen > 0.0) {
+		// You, dimly, in the colours of the room.
+		vec2 spot = (at - 0.5) / cover;
+		spot.x *= -mirror;
+		vec3 you = textureLod(video, vec2(spot.x, -spot.y) + 0.5, 1.5).rgb;
+		you *= you;
+		float grey = dot(you, vec3(0.25, 0.65, 0.1));
+		vec3 tinted = mix((lit * 1.5 + 0.08) * grey, you * 0.5, 0.3);
+		c = mix(c, c * 0.45 + tinted, min(1.0, ghost * seen));
+	}
+	return c;
 }
 
 /** What a mirror would see: a studio with two soft lamps, and you. */
@@ -206,6 +221,8 @@ vec3 surface(vec3 local, vec3 world, vec3 rd) {
 		vec3 bump = vec3(layers((local + e.xyy) * 26.0), layers((local + e.yxy) * 26.0), layers((local + e.yyx) * 26.0)) - grain;
 		nl = normalize(nl - (bump - nl * dot(bump, nl)) / e.x * rough);
 	}
+	// Slime quivers where it was touched.
+	if (slime > 0.001) nl = normalize(nl + slime * fresh * 0.09 * sin(local.yzx * 15.0 + local.zxy * 6.0 + time * vec3(5.1, 4.3, 5.7)));
 	vec3 n = turned * nl;
 	vec3 v = -rd;
 	float facing = max(dot(n, v), 0.0);
@@ -253,6 +270,27 @@ vec3 surface(vec3 local, vec3 world, vec3 rd) {
 		vec3 c = base * (sky * 1.2 + vec3(2.2, 1.9, 1.7) * direct) + 0.1 * shine(n, v, 24.0) * sun + rim * 0.12 * lit;
 		c += vec3(3.4, 0.62, 0.05) * heat * heat + vec3(1.2, 1.1, 0.35) * pow(heat, 5.0);
 		result += c * look.w;
+	}
+	if (slime > 0.001) {
+		vec3 into = refract(rd, n, 0.75);
+		vec3 along = into * turned;
+		float thick = 0.0;
+		float bubbles = 0.0;
+		for (int i = 1; i <= 8; i++) {
+			vec3 q = local + along * (float(i) * 0.13);
+			float inside = full(q, 0.5);
+			thick += inside * 0.13;
+			bubbles += inside * smoothstep(0.83, 0.93, noise(q * 13.0 + vec3(0.0, -time * 0.12, 0.0))) * exp(-float(i) * 0.35);
+		}
+		vec3 left = exp(-thick * vec3(1.9, 0.4, 3.4));
+		float glow = through(local, nl);
+		vec3 c = wall(uv + (into.xy - rd.xy) * 0.3) * 1.5 * left;
+		c += (1.0 - left) * vec3(0.20, 0.52, 0.025) * (sky * 0.7 + 0.35 * direct + 0.12);
+		c += vec3(0.42, 0.85, 0.06) * glow * (0.35 + 0.45 * (1.0 - facing));
+		c += vec3(0.5, 0.8, 0.2) * bubbles * 0.35;
+		c += (0.9 * shine(n, v, 160.0) + 0.12 * shine(n, v, 18.0)) * sun;
+		c += (0.05 + rim * 0.65) * room(reflect(rd, n), 0.05) * open;
+		result += c * slime;
 	}
 	return result;
 }

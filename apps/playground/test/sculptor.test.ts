@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { poseHand, type Posed } from '../src/lib/sculpt/demo.ts';
-import { len } from '../src/lib/sculpt/math.ts';
+import { MATERIALS } from '../src/lib/sculpt/materials.ts';
+import { len, rotate, spotOf, placeAt, sub, unit, inverse, EYE, v3 } from '../src/lib/sculpt/math.ts';
 import { Sculptor, type MouseInput, type SculptEvent } from '../src/lib/sculpt/sculptor.ts';
 import { CELL, HALF, N } from '../src/lib/sculpt/volume.ts';
 
@@ -175,4 +176,90 @@ test('works with a mouse', () => {
 	expect(events.has('pulled')).toBe(true);
 	mouse(0.5, [{ id: 1, x: 0, y: 0, button: 'press' }]);
 	expect(events.has('pressed')).toBe(true);
+});
+
+test('letting go mid-swing leaves the clay spinning', () => {
+	const { act, sculptor } = studio();
+	const facing = () => ({ ...sculptor.turned });
+	const apart = (a: { x: number; y: number; z: number; w: number }, b = sculptor.turned) => 1 - Math.abs(a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w);
+	act(0.3, [{ x: 0.6, y: 0.35 }]);
+	act(0.35, [{ x: 0.4, y: 0.35, shape: 'fist' }], [{ x: 0.75, y: 0.35, shape: 'fist' }]);
+	expect(sculptor.place.x).toBeGreaterThan(0.1);
+	// The hand slows down while it opens.
+	act(0.08, [{ x: 0.75, y: 0.35, shape: 'fist' }], [{ x: 0.76, y: 0.35, shape: 'fist' }]);
+	act(2, [{ x: 0.76, y: 0.35 }]);
+	expect(Math.abs(sculptor.place.x)).toBeLessThan(0.02);
+	const before = facing();
+	act(0.2, [{ x: 0.76, y: 0.35 }]);
+	expect(apart(before)).toBeGreaterThan(0.01);
+});
+
+test('a hand that stops before letting go leaves the clay where it is', () => {
+	const { act, sculptor } = studio();
+	act(0.3, [{ x: 0.6, y: 0.35 }]);
+	act(0.4, [{ x: 0.4, y: 0.35, shape: 'fist' }], [{ x: 0.75, y: 0.35, shape: 'fist' }]);
+	act(0.5, [{ x: 0.75, y: 0.35, shape: 'fist' }]);
+	const { y } = sculptor.turned;
+	act(1, [{ x: 0.75, y: 0.35 }]);
+	expect(sculptor.turned.y).toBeCloseTo(y, 1);
+});
+
+test('a quick swipe through the clay marks it far less than a slow push', () => {
+	const marks = [0.12, 1.5].map((seconds) => {
+		const { act, sculptor } = studio();
+		const before = sculptor.volume.field.slice();
+		act(0.4, [{ x: 0.7, y: 0, angle: FROM_RIGHT }]);
+		act(seconds, [{ x: 0.7, y: 0, angle: FROM_RIGHT }], [{ x: 0.28, y: 0, angle: FROM_RIGHT }]);
+		return sculptor.volume.field.reduce((sum, d, i) => sum + Math.abs(d - before[i]), 0);
+	});
+	expect(marks[0]).toBeLessThan(marks[1] * 0.5);
+});
+
+test('slime sags, keeps its amount and comes to rest', () => {
+	const { act, sculptor } = studio();
+	const lowest = () => sculptor.volume.look({ x: 0, y: -3, z: 0 }, { x: 0, y: 1, z: 0 }).at.y;
+	const [amount, before] = [sculptor.volume.amount(), lowest()];
+	sculptor.material = MATERIALS.find((m) => m.id === 'slime')!;
+	act(4, [{ x: 0.75, y: 0.35 }]);
+	expect(lowest()).toBeLessThan(before - 0.05);
+	expect(Math.abs(sculptor.volume.amount() / amount - 1)).toBeLessThan(0.03);
+	sculptor.volume.warm.fill(0);
+	act(0.1, [{ x: 0.75, y: 0.35 }]);
+	const rest = lowest();
+	act(1, [{ x: 0.75, y: 0.35 }]);
+	expect(lowest()).toBe(rest);
+});
+
+test('hands stay in front of the clay or beside it, never behind', () => {
+	const { sculptor } = studio();
+	/** How far the clay in front of the most hidden joint is from it. */
+	const hidden = () => {
+		let most = 0;
+		for (const { joints } of sculptor.hands) {
+			for (const joint of joints) {
+				const spot = spotOf(joint, sculptor.height);
+				const along = unit(sub(placeAt(spot.x, spot.y, 0, sculptor.height), v3(0, 0, EYE)));
+				const { hit, at } = sculptor.volume.look(sculptor.toLocal(v3(0, 0, EYE)), rotate(inverse(sculptor.turned), along));
+				if (hit) most = Math.max(most, sculptor.toWorld(at).z - joint.z);
+			}
+		}
+		return most;
+	};
+	// Reaching far towards the screen beside the clay, then sweeping across, with an open hand, a pinch and a fist.
+	for (const shape of ['open', 'pinch', 'fist'] as const) {
+		let [worst, behind, frames] = [0, 0, 0];
+		for (let i = 0; i < 300; i++) {
+			const t = i / 300;
+			const x = i < 60 ? 0.62 : 0.62 - Math.min(1, (t - 0.2) * 1.4) * 1.2;
+			const pose = { id: 0, x, y: 0.05, angle: 0.6, size: 0.2 + 0.12 * Math.min(1, i / 60), shape: i < 40 ? 'open' : shape } as Posed & { id: number };
+			sculptor.update([poseHand(pose)], [], 1 / 60, ASPECT);
+			const now = hidden();
+			worst = Math.max(worst, now);
+			frames++;
+			if (now > 0.12) behind++;
+		}
+		expect([shape, behind / frames < 0.03, worst < 0.4, worst, behind]).toEqual([shape, true, true, worst, behind]);
+		sculptor.update([], [], 1 / 60, ASPECT);
+		sculptor.volume.reset();
+	}
 });

@@ -1,3 +1,4 @@
+import { coverScale } from '#lib/pond/input.ts';
 import { EYE, rotate, viewHeight } from './math.ts';
 import { MATERIALS } from './materials.ts';
 import { padPlace, PADS, PALM, type Sculptor } from './sculptor.ts';
@@ -33,6 +34,10 @@ export interface View {
 	/** The camera picture, for the reflection in metal. Null when there is none. */
 	video: HTMLVideoElement | null;
 	mirror: boolean;
+	/** Width of the camera picture divided by its height. */
+	videoAspect: number;
+	/** How strongly the camera picture shows behind the clay, 0–1. */
+	ghost: number;
 	/** Less movement, for people who asked their computer for that. */
 	still: boolean;
 }
@@ -52,7 +57,7 @@ export class Renderer {
 	private seen = 0;
 	private lastPicture = -1;
 	private wasWarm = true;
-	private look = [0, 0, 0, 0];
+	private look = MATERIALS.map(() => 0);
 	private backdrop: number[][] | null = null;
 	private quality = 1;
 	private pace = 1 / 60;
@@ -116,7 +121,7 @@ export class Renderer {
 	private drawScene(sculptor: Sculptor, view: View, height: number) {
 		const { gl, scene } = this;
 		const { program, at } = this.sceneProgram;
-		const { position, sway, turned, scale } = sculptor;
+		const { place, turned, scale } = sculptor;
 		gl.bindFramebuffer(gl.FRAMEBUFFER, scene.buffer);
 		gl.viewport(0, 0, scene.width, scene.height);
 		gl.useProgram(program);
@@ -133,12 +138,16 @@ export class Renderer {
 		gl.uniform1f(at('pixel'), height / EYE / scene.height);
 		gl.uniform1f(at('time'), this.time);
 		gl.uniform1f(at('size'), scale);
-		gl.uniform3f(at('place'), position.x + sway.x, position.y + sway.y, position.z + sway.z);
+		gl.uniform3f(at('place'), place.x, place.y, place.z);
 		const axes = [{ x: 1, y: 0, z: 0 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 0, z: 1 }].map((axis) => rotate(turned, axis));
 		gl.uniformMatrix3fv(at('turned'), false, axes.flatMap(({ x, y, z }) => [x, y, z]));
 		gl.uniform3fv(at('lit'), this.backdrop![0]);
 		gl.uniform3fv(at('dark'), this.backdrop![1]);
-		gl.uniform4fv(at('look'), this.look);
+		gl.uniform4fv(at('look'), this.look.slice(0, 4));
+		gl.uniform1f(at('slime'), this.look[4]);
+		const cover = coverScale(view.aspect, view.videoAspect);
+		gl.uniform2f(at('cover'), cover.x, cover.y);
+		gl.uniform1f(at('ghost'), view.ghost);
 		const lumps = sculptor.lumps.filter((l) => l.radius > 0.005).slice(0, MOST_LUMPS);
 		gl.uniform1i(at('lumps'), lumps.length);
 		if (lumps.length) {
@@ -152,7 +161,7 @@ export class Renderer {
 			if (!joints.length) continue;
 			for (const pad of SHADE_PADS) {
 				const { x, y, z } = padPlace(joints, pad);
-				if (shades.length < MOST_SHADES * 4) shades.push(x, y, z, THICK[pad.from] * shown);
+				if (shades.length < MOST_SHADES * 4) shades.push(x, y, z, THICK[pad.from] * shown * sculptor.feel.hand);
 			}
 		}
 		gl.uniform1i(at('shades'), shades.length / 4);
@@ -180,11 +189,11 @@ export class Renderer {
 				const spread = (height * (EYE - p.z)) / EYE;
 				return { x: (p.x / spread / view.aspect + 0.5) * hands.width, y: (p.y / spread + 0.5) * hands.height };
 			});
-			const margin = 0.06 * hands.height;
+			const margin = 0.06 * hands.height * sculptor.feel.hand;
 			const [left, right] = [Math.min(...spots.map((s) => s.x)) - margin, Math.max(...spots.map((s) => s.x)) + margin];
 			const [bottom, top] = [Math.min(...spots.map((s) => s.y)) - margin, Math.max(...spots.map((s) => s.y)) + margin];
 			gl.scissor(Math.floor(left), Math.floor(bottom), Math.ceil(right - left), Math.ceil(top - bottom));
-			gl.uniform4fv(at('joint'), joints.flatMap(({ x, y, z }, i) => [x, y, z, THICK[i] * (0.4 + 0.6 * shown)]));
+			gl.uniform4fv(at('joint'), joints.flatMap(({ x, y, z }, i) => [x, y, z, THICK[i] * (0.4 + 0.6 * shown) * sculptor.feel.hand]));
 			gl.drawArrays(gl.TRIANGLES, 0, 3);
 		}
 		gl.disable(gl.SCISSOR_TEST);
@@ -221,7 +230,7 @@ export class Renderer {
 		const { gl } = this;
 		const ready = video !== null && video.readyState >= 2 && video.videoWidth > 0;
 		this.seen += ((ready ? 1 : 0) - this.seen) * Math.min(1, dt * 2);
-		if (!ready || this.look[2] < 0.01 || video.currentTime === this.lastPicture) return;
+		if (!ready || video.currentTime === this.lastPicture) return;
 		this.lastPicture = video.currentTime;
 		this.bind(2, gl.TEXTURE_2D, this.video);
 		gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
@@ -236,7 +245,7 @@ export class Renderer {
 		this.backdrop ??= colours;
 		this.backdrop = this.backdrop.map((colour, i) => colour.map((c, j) => c + (colours[i][j] - c) * share));
 		this.look = this.look.map((value, i) => {
-			const wanted = MATERIALS[i] === material ? 1 : 0;
+			const wanted = MATERIALS[i].id === material.id ? 1 : 0;
 			const next = value + (wanted - value) * share;
 			return Math.abs(next - wanted) < 0.004 ? wanted : next;
 		});

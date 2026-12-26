@@ -68,6 +68,10 @@ interface Grip extends ShownHand {
 	usual: number;
 	/** Depth added to keep the hand near the surface below it. */
 	lift: number;
+	/** How far the clay in front of the hand would hide it. */
+	hidden: number;
+	/** How far the drawn hand is brought forward to stay in sight. */
+	ahead: number;
 	over: boolean;
 	/** On its way up to the surface, touching nothing. */
 	rising: boolean;
@@ -83,6 +87,8 @@ interface Grip extends ShownHand {
 	depthFrom: number;
 	palm: V3;
 	roll: number;
+	/** In window heights per second. */
+	speed: number;
 }
 
 interface Drag {
@@ -123,9 +129,13 @@ export const padPlace = (joints: V3[], { from, to, share }: (typeof PADS)[number
 const DEPTH_GAIN = 3.2;
 /** A hand can be this far past the surface before it slips over the clay instead of pushing in. */
 const SLIP = 0.5;
-/** Hands above the clay stay between these distances from it, so a small push always reaches it. */
 /** Clay can close over a finger. Deeper than this, it is inside rather than against the surface. */
 const BURIED = CELL * 4;
+/** Joints that are checked for clay in front of them. */
+const SEEN = [0, 4, 5, 8, 9, 12, 16, 17, 20];
+/** How deep a hand can dig into the side of the clay before it starts to work its way round to the front. */
+const DIG = 0.45;
+/** Hands above the clay stay between these distances from it, so a small push always reaches it. */
 const DEEPEST = -0.18;
 const HIGHEST = 0.2;
 const HOVER = 0.1;
@@ -146,7 +156,34 @@ const MOST_UNDO = 12;
 const SPIN = 2.6;
 const [SMALLEST, LARGEST] = [0.55, 1.9];
 
+/** Slower than this, a turning hand is placing the clay. Faster, it is flinging it. Radians per second. */
+const FLING = 1.2;
+const FASTEST = 11;
+/** How far back a fling looks for its speed, because a hand slows down as it opens. */
+const FLING_SECONDS = 0.25;
+/** How much of a fist's movement the clay follows, and how far. */
+const TUG = 0.5;
+const TUG_MOST = 0.55;
+/** Hands moving faster than this, in window heights per second, are on their way somewhere and press more and more lightly. */
+const SWIPE = 1;
+
+/** Adjustments to how it all feels. 1 is the usual amount of each. */
+export interface Feel {
+	/** How easily the clay gives way. */
+	softness: number;
+	/** How much reaching towards the screen counts. */
+	reach: number;
+	/** Size of the hands in the scene. */
+	hand: number;
+	/** How much clay a pinch takes hold of. */
+	pinch: number;
+	/** Steadier hands follow yours a little later. */
+	steadiness: number;
+}
+export const USUAL: Readonly<Feel> = { softness: 1, reach: 1, hand: 1, pinch: 1, steadiness: 1 };
+
 export class Sculptor {
+	feel: Feel = { ...USUAL };
 	readonly volume = new Volume();
 	private made: Material = MATERIALS[0];
 	lumps: Lump[] = [];
@@ -160,6 +197,10 @@ export class Sculptor {
 	/** Extra movement that dies away: the clay gives a little when touched. */
 	sway = v3();
 	private swayRate = v3();
+	/** How far a fist is pulling the clay out of its place. It glides back when let go. */
+	private tug = v3();
+	private turning = false;
+	private recent: { time: number; momentum: V3 }[] = [];
 	private wheel = 0;
 	private momentum = v3();
 	private grips = new Map<number, Grip>();
@@ -206,12 +247,17 @@ export class Sculptor {
 		return this.grips.size > 0 && [...this.grips.values()].every((grip) => !grip.ready);
 	}
 
+	/** Where the middle of the clay is right now. */
+	get place(): V3 {
+		return add(add(this.position, this.sway), this.tug);
+	}
+
 	toLocal(p: V3): V3 {
-		return times(rotate(inverse(this.turned), sub(sub(p, this.position), this.sway)), 1 / this.scale);
+		return times(rotate(inverse(this.turned), sub(p, this.place)), 1 / this.scale);
 	}
 
 	toWorld(p: V3): V3 {
-		return add(add(rotate(this.turned, times(p, this.scale)), this.position), this.sway);
+		return add(rotate(this.turned, times(p, this.scale)), this.place);
 	}
 
 	update(hands: HandInput[], mice: MouseInput[], dt: number, aspect: number) {
@@ -226,7 +272,8 @@ export class Sculptor {
 			this.updateLumps(dt);
 			this.move(dt);
 			this.volume.cool(dt, this.material.warmth);
-			if (this.material.flow) this.volume.flow(this.material.flow);
+			const { flow, sag } = this.material;
+			if (flow) this.volume.flow(flow, rotate(inverse(this.turned), v3(0, -sag, 0)));
 		}
 		if (this.untidy && this.time - this.lastPress > 0.35 && ![...this.grips.values(), ...this.drags.values()].some((g) => g.mode === 'pull')) {
 			this.untidy = false;
@@ -268,6 +315,7 @@ export class Sculptor {
 		this.turned = { x: 0, y: 0, z: 0, w: 1 };
 		this.scale = 1;
 		this.momentum = v3();
+		this.tug = v3();
 	}
 
 	turn(by: V3) {
@@ -330,9 +378,9 @@ export class Sculptor {
 				const [before] = same < 0 ? [] : this.lost.splice(same, 1);
 				grip = {
 					id: input.id, joints: [], mode: 'free', shown: 0, since: 0, input, opened: 0, ready: !!before,
-					size: input.size, usual: before?.usual ?? input.size, lift: 0, over: false, rising: false,
+					size: input.size, usual: before?.usual ?? input.size, lift: 0, hidden: 0, ahead: 0, over: false, rising: false,
 					contacts: PADS.map(() => ({ at: null, touching: false, due: 0, normal: v3() })), offsets: PADS.map(() => v3()),
-					lastTouch: -10, held: v3(), kept: false, depth: 0, depthFrom: 0, palm, roll: input.roll
+					lastTouch: -10, held: v3(), kept: false, depth: 0, depthFrom: 0, palm, roll: input.roll, speed: 0
 				};
 				this.grips.set(input.id, grip);
 			}
@@ -341,13 +389,26 @@ export class Sculptor {
 		this.turnByHand(dt);
 	}
 
-	private updateGrip(grip: Grip, input: HandInput, palm: V3, dt: number) {
+	private updateGrip(grip: Grip, raw: HandInput, palm: V3, dt: number) {
 		grip.since += dt;
-		grip.shown += ((input.steady ? (grip.ready ? 1 : 0.4) : 0.3) - grip.shown) * ease(dt, 0.12);
-		if (!input.steady) return;
+		grip.shown += ((raw.steady ? (grip.ready ? 1 : 0.4) : 0.3) - grip.shown) * ease(dt, 0.12);
+		if (!raw.steady) return;
+		const { steadiness, reach } = this.feel;
+		const share = ease(dt, 0.025 * steadiness);
+		const before = palmOf(grip.input);
+		const input: HandInput = {
+			...raw,
+			joints: raw.joints.map((joint, i) => add(grip.input.joints[i], sub(joint, grip.input.joints[i]), share)),
+			pinch: {
+				x: grip.input.pinch.x + (raw.pinch.x - grip.input.pinch.x) * share,
+				y: grip.input.pinch.y + (raw.pinch.y - grip.input.pinch.y) * share
+			}
+		};
 		grip.input = input;
-		grip.size += (input.size - grip.size) * ease(dt, 0.09);
-		const forward = -DEPTH_GAIN * Math.log(grip.size / grip.usual);
+		const now = palmOf(input);
+		grip.speed += (Math.hypot(now.x - before.x, now.y - before.y) / dt - grip.speed) * ease(dt, 0.06);
+		grip.size += (input.size - grip.size) * ease(dt, 0.09 * steadiness);
+		const forward = -DEPTH_GAIN * reach * Math.log(grip.size / grip.usual);
 
 		if (!grip.ready) {
 			const open = input.closeness < OPEN && !input.fist;
@@ -373,12 +434,12 @@ export class Sculptor {
 		}
 
 		this.placeDepth(grip, input, forward, dt);
-		const depth = grip.mode === 'pull' || grip.mode === 'lump' ? this.holdDepth(grip, forward) : forward + grip.lift;
+		const depth = grip.mode === 'pull' || grip.mode === 'lump' ? this.holdDepth(grip, forward) : (grip.over ? forward : Math.max(0, forward)) + grip.lift;
 		const targets = this.placeHand(input, depth);
 
 		if (grip.mode === 'pull') this.pullTowards(grip, placeAt(input.pinch.x, input.pinch.y, depth, this.height), dt);
 		else if (grip.mode === 'lump') this.growLump(grip, input, forward, dt);
-		else if (grip.mode === 'free' && grip.ready && !grip.rising) this.touch(grip, targets, dt);
+		else if (grip.mode === 'free' && grip.ready && !grip.rising) this.touch(grip, targets, forward, dt);
 		this.showHand(grip, targets, dt);
 	}
 
@@ -393,18 +454,27 @@ export class Sculptor {
 			if (hit) nearest = Math.max(nearest, this.toWorld(at).z - flat[joint].z + FINGER);
 		}
 		const below = nearest > -Infinity;
+		// Beside the clay, a hand goes no deeper than its middle. Reaching further would take it round the back.
+		const spare = Math.max(0, -forward);
 		if (!below) {
+			if (grip.over) grip.lift -= spare;
 			grip.over = grip.rising = false;
 			grip.lift *= 1 - ease(dt, 0.25);
 			// Whatever distance people settle at becomes the usual one.
 			if (this.time - grip.lastTouch > 0.3) grip.usual += (grip.size - grip.usual) * ease(dt, 2.5);
 			return;
 		}
-		const inside = forward + grip.lift - nearest;
+		let inside = (grip.over ? forward : Math.max(0, forward)) + grip.lift - nearest;
 		// Already in front of the clay, or appeared there. Coming in from the side, it pushes instead, until it slips.
-		if (!grip.over && (grip.since < 0.05 || (forward > 0.25 && inside > -0.1) || grip.lift > 0.15)) grip.over = grip.rising = true;
-		if (!grip.over) return;
+		if (!grip.over && (grip.since < 0.05 || (forward > 0.25 && inside > -0.1) || (grip.lift > 0.15 && this.time - grip.lastTouch > 0.2))) this.slipOver(grip, forward);
 		const most = dt * 7;
+		if (!grip.over) {
+			// Pushing in from the side, it works its way round to the front rather than disappearing into the clay.
+			const digging = this.time - grip.lastTouch < 0.2;
+			grip.lift += digging ? clamp(grip.hidden - DIG, 0, dt * 1.2) : Math.min(grip.hidden, most);
+			return;
+		}
+		inside = forward + grip.lift - nearest;
 		if (grip.rising) {
 			grip.lift += clamp(HOVER - inside, 0, most);
 			grip.rising = inside < HOVER - 0.02;
@@ -412,10 +482,15 @@ export class Sculptor {
 		else if (inside > HIGHEST) grip.lift -= Math.min(most, inside - HIGHEST);
 	}
 
+	private slipOver(grip: Grip, forward: number) {
+		if (!grip.over) grip.lift += Math.max(0, -forward);
+		grip.over = grip.rising = true;
+	}
+
 	private placeHand(input: HandInput, depth: number): V3[] {
 		const { joints, pinch, closeness } = input;
 		const [wrist, knuckle] = [joints[0], joints[9]];
-		const scale = PALM / Math.max(0.02, gap(wrist, knuckle));
+		const scale = (PALM * this.feel.hand) / Math.max(0.02, gap(wrist, knuckle));
 		// Hands are resized about the knuckles, or about the fingertips when those are together, so a pinch is where it looks.
 		const share = clamp((closeness - 0.3) / 0.4, 0, 1);
 		const tips = v3(pinch.x, pinch.y, (joints[4].z + joints[8].z) / 2);
@@ -424,10 +499,12 @@ export class Sculptor {
 		return joints.map((joint) => add(middle, sub(joint, about), scale));
 	}
 
-	private touch(grip: Grip, targets: V3[], dt: number) {
+	private touch(grip: Grip, targets: V3[], forward: number, dt: number) {
 		const { straight, closeness } = grip.input;
 		const openness = (straight[1] + straight[2] + straight[3] + straight[4]) / 4;
-		const pinchy = closeness > 0.6;
+		// Fingers closing for a pinch, or just letting go of one, would dent what they are reaching for.
+		const pinchy = closeness > 0.55 || grip.since < 0.15;
+		const calm = clamp(1.8 - grip.speed / SWIPE, 0, 1);
 		let [lag, touches, buried] = [0, 0, 0];
 		let shove = v3();
 		PADS.forEach((pad, i) => {
@@ -435,14 +512,14 @@ export class Sculptor {
 			// Half the hand at a time, to leave the computer time to draw.
 			if ((i % 2 === 0) !== this.evenFrame) return;
 			const wanted = pad.finger < 0 ? openness > 0.5 : straight[pad.finger] > 0.5;
-			if (!wanted || (pinchy && (pad.finger === 0 || pad.finger === 1))) {
+			if (!wanted || pinchy) {
 				contact.at = null;
 				contact.touching = false;
 				contact.due = 0;
 				return;
 			}
 			const target = padPlace(targets, pad);
-			const result = this.lean(contact, target, this.padRadius(pad.radius), dt * 2);
+			const result = this.lean(contact, target, this.padRadius(pad.radius), dt * 2 * calm);
 			if (result === 'buried') buried++;
 			if (typeof result !== 'number') return;
 			touches++;
@@ -468,13 +545,13 @@ export class Sculptor {
 		}
 		if (!grip.rising && (buried > 3 || (!grip.over && lag > SLIP * touches))) {
 			// Pushed far past the surface, or in under it: the hand slips round to the front.
-			grip.over = grip.rising = true;
+			this.slipOver(grip, forward);
 			for (const contact of grip.contacts) Object.assign(contact, { at: null, touching: false, due: 0 });
 		}
 	}
 
 	private padRadius(radius: number) {
-		return Math.max(CELL * 2, (FINGER * radius) / this.scale);
+		return Math.max(CELL * 2, (FINGER * this.feel.hand * radius) / this.scale);
 	}
 
 	/**
@@ -512,7 +589,7 @@ export class Sculptor {
 		}
 		const behind = sub(to, at);
 		const pressure = Math.max(0, -dot(behind, normal));
-		const push = Math.min(pressure, 0.35) * Math.min(1, dt * this.material.give);
+		const push = Math.min(pressure, 0.35) * Math.min(1, dt * this.material.give * this.feel.softness);
 		// Clay beside this spot may have been pushed in meanwhile, and taken this with it.
 		contact.due = Math.min(contact.due + push, pressure);
 		contact.normal = normal;
@@ -583,7 +660,7 @@ export class Sculptor {
 	}
 
 	private holdDepth(grip: Grip, forward: number) {
-		return clamp(grip.depth + (forward - grip.depthFrom) * 0.7, -1.6, 2);
+		return clamp(grip.depth + (forward - grip.depthFrom) * 0.7, Math.min(grip.depth, 0), 2);
 	}
 
 	private pullTowards(grip: Grip, target: V3, dt: number) {
@@ -594,9 +671,10 @@ export class Sculptor {
 	/** Pulls clay along. Returns true once it has come off. */
 	private drag(hold: { held: V3; kept: boolean }, target: V3, dt: number): boolean {
 		const { volume, scale } = this;
-		const size = PINCH / scale;
+		const size = clamp(PINCH * this.feel.pinch, 0.1, 0.4) / scale;
 		const wanted = this.toLocal(target);
-		const edge = HALF - 0.1;
+		// Room for the tip itself, clear of the walls.
+		const edge = HALF - 0.22;
 		const to = v3(clamp(wanted.x, -edge, edge), clamp(wanted.y, -edge, edge), clamp(wanted.z, -edge, edge));
 		// Follows a moment behind, like something heavy.
 		const by = limit(times(sub(to, hold.held), ease(dt, 0.07)), (4 * dt) / scale);
@@ -681,10 +759,7 @@ export class Sculptor {
 
 		if (moves.length === 1) {
 			const [{ before, now, twist }] = moves;
-			const radius = 0.62 * this.scale;
-			const by = v3((-(now.y - before.y) * this.height) / radius, ((now.x - before.x) * this.height) / radius, twist * 0.8);
-			this.turn(by);
-			this.momentum = add(this.momentum, sub(times(by, 1 / dt), this.momentum), ease(dt, 0.08));
+			this.swing((now.x - before.x) * this.height, (now.y - before.y) * this.height, twist, dt);
 			if (len(this.momentum) > 0.5) this.emit('turned');
 		} else if (moves.length >= 2) {
 			const [a, b] = moves;
@@ -697,6 +772,24 @@ export class Sculptor {
 			this.momentum = v3();
 			if (fists.every((f) => f.since > 0.4)) this.emit('lifted');
 		}
+	}
+
+	/** Turns the clay with a hand that moved this far, and draws it along a little. */
+	private swing(x: number, y: number, twist: number, dt: number) {
+		const radius = 0.5 * this.scale;
+		const by = v3(-y / radius, x / radius, twist);
+		this.turn(by);
+		this.tug = limit(add(this.tug, v3(x, y), TUG), TUG_MOST);
+		this.momentum = add(this.momentum, sub(times(by, 1 / dt), this.momentum), ease(dt, 0.05));
+		this.recent = this.recent.filter(({ time }) => this.time - time < FLING_SECONDS);
+		this.recent.push({ time: this.time, momentum: this.momentum });
+	}
+
+	/** Lets go of the clay. If the hand was still moving, the clay keeps the best speed it had. */
+	private fling() {
+		const best = this.recent.reduce((most, { momentum }) => (len(momentum) > len(most) ? momentum : most), v3());
+		if (dot(best, this.momentum) > 0.12 * dot(best, best)) this.momentum = limit(best, FASTEST);
+		this.recent = [];
 	}
 
 	private updateMice(mice: MouseInput[], dt: number) {
@@ -718,11 +811,8 @@ export class Sculptor {
 				this.drags.set(id, drag);
 			}
 			if (drag.mode === 'turn') {
-				const radius = 0.62 * this.scale;
-				const by = v3((-(y - drag.last.y) * this.height) / radius, ((x - drag.last.x) * this.height) / radius, 0);
-				this.turn(by);
-				this.momentum = add(this.momentum, sub(times(by, 1 / dt), this.momentum), ease(dt, 0.08));
-				if (len(by) > 0.01) this.emit('turned');
+				this.swing((x - drag.last.x) * this.height, (y - drag.last.y) * this.height, 0, dt);
+				if (len(this.momentum) > 0.5) this.emit('turned');
 			} else if (drag.mode === 'pull') {
 				if (this.drag(drag, placeAt(x, y, drag.depth, this.height), dt)) drag.mode = 'press';
 			} else this.pressMouse(drag, x, y, dt);
@@ -750,9 +840,14 @@ export class Sculptor {
 	private move(dt: number) {
 		const held = [...this.grips.values(), ...this.drags.values()].some((g) => g.mode === 'turn');
 		const pulling = [...this.grips.values(), ...this.drags.values()].some((g) => g.mode === 'pull');
+		if (this.turning && !held) this.fling();
+		this.turning = held;
 		if (!held) {
 			this.turn(times(this.momentum, dt));
-			this.momentum = times(this.momentum, Math.exp(-dt / 0.7));
+			// Flung clay spins for a while, so there is time to shape it. Pinching it brings it to a stop.
+			const lasting = clamp((len(this.momentum) - FLING) / FLING, 0, 1);
+			this.momentum = times(this.momentum, Math.exp(-dt / (pulling ? 0.08 : 0.3 + lasting * 6)));
+			this.tug = times(this.tug, 1 - ease(dt, 0.35));
 		}
 		this.wheel += ((this.spinning && !held && !pulling ? SPIN : 0) - this.wheel) * ease(dt, 0.35);
 		if (this.wheel > 0.001) this.turn(v3(0, this.wheel * dt, 0));
@@ -761,8 +856,9 @@ export class Sculptor {
 		// A stiff spring, in small steps so that slow frames can't make it fly off.
 		for (let left = Math.min(dt, 0.1); left > 0; left -= 1 / 120) {
 			const step = Math.min(left, 1 / 120);
-			this.swayRate = add(times(this.swayRate, Math.exp(-step * 9)), this.sway, -170 * step);
-			this.sway = limit(add(this.sway, this.swayRate, step), 0.12);
+			const { wobble } = this.material;
+			this.swayRate = add(times(this.swayRate, Math.exp((-step * 9) / wobble)), this.sway, (-170 / wobble) * step);
+			this.sway = limit(add(this.sway, this.swayRate, step), 0.12 * wobble);
 		}
 	}
 
@@ -783,7 +879,19 @@ export class Sculptor {
 			targets.forEach((_, i) => (offsets[i] = own.has(i) ? add(times(own.get(i)!, 0.6), mean, 0.4) : mean));
 		}
 		grip.offsets = targets.map((_, i) => add(grip.offsets[i] ?? v3(), sub(offsets[i], grip.offsets[i] ?? v3()), ease(dt, 0.05)));
-		grip.joints = targets.map((target, i) => add(target, grip.offsets[i]));
+		const joints = targets.map((target, i) => add(target, grip.offsets[i]));
+		const eye = v3(0, 0, EYE);
+		const thick = FINGER * this.feel.hand;
+		grip.hidden = 0;
+		for (const i of SEEN) {
+			const spot = spotOf(joints[i], this.height);
+			const { hit, at } = this.look(spot.x, spot.y);
+			const before = hit ? this.toWorld(at).z - joints[i].z : 0;
+			if (before > thick) grip.hidden = Math.max(grip.hidden, before + thick);
+		}
+		// Hands never go behind the clay. Moved along the line of sight, they stay where they are in the window.
+		grip.ahead += (grip.hidden - grip.ahead) * ease(dt, grip.hidden > grip.ahead ? 0.03 : 0.15);
+		grip.joints = joints.map((joint) => add(joint, sub(eye, joint), grip.ahead / EYE));
 	}
 }
 

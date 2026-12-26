@@ -7,18 +7,30 @@
 	import { MATERIALS, type Material } from '#lib/sculpt/materials.ts';
 	import { viewHeight } from '#lib/sculpt/math.ts';
 	import { Renderer } from '#lib/sculpt/renderer.ts';
-	import { Sculptor, type HandInput, type MouseInput, type SculptEvent } from '#lib/sculpt/sculptor.ts';
+	import { Sculptor, USUAL, type HandInput, type MouseInput, type SculptEvent } from '#lib/sculpt/sculptor.ts';
 	import { Sound } from '#lib/sculpt/sound.ts';
 	import { loadSculpture, saveSculpture } from '#lib/sculpt/store.ts';
 
 	const MATERIAL_KEY = 'hand-tracker:sculpt-material';
 	const LEARNT_KEY = 'hand-tracker:sculpt-learnt';
+	const FEEL_KEY = 'hand-tracker:sculpt-feel';
+
+	/** 1 is the usual amount of each. */
+	const FEEL = { ...USUAL, picture: 1 };
+	const SLIDERS = [
+		{ id: 'softness', name: 'Softness', low: 'Firm', high: 'Soft', least: 0.3, most: 3 },
+		{ id: 'reach', name: 'Reaching towards the screen', low: 'Counts less', high: 'Counts more', least: 0.3, most: 2 },
+		{ id: 'steadiness', name: 'Hand movement', low: 'Quick', high: 'Steady', least: 0.2, most: 5 },
+		{ id: 'hand', name: 'Hand size', low: 'Small', high: 'Large', least: 0.6, most: 1.6 },
+		{ id: 'pinch', name: 'Pinch', low: 'Fine', high: 'Broad', least: 0.5, most: 2 },
+		{ id: 'picture', name: 'Camera picture', low: 'Hidden', high: 'Clear', least: 0, most: 2.4 }
+	] as const;
 
 	/** Shown one at a time. Each goes away once you've done it, in whatever order you do them. */
 	const LESSONS = [
 		{ id: 'pressed', hands: 'Push into the clay with an open hand. Come in from the side, or reach towards the screen.', mouse: 'Hold Shift and press on the clay to push it in.' },
 		{ id: 'pulled', hands: 'Pinch the clay and pull to draw it out.', mouse: 'Drag the clay to pull it out.' },
-		{ id: 'turned', hands: 'Close your fist and move it to turn the clay.', mouse: 'Drag beside the clay to turn it.' },
+		{ id: 'turned', hands: 'Close your fist and swing it to turn the clay. Open it mid-swing to leave the clay spinning.', mouse: 'Drag beside the clay to turn it. Let go mid-drag to leave it spinning.' },
 		{ id: 'added', hands: 'Pinch the air beside the clay and hold. New clay grows. Let go and it flies on.', mouse: 'Double-click the clay to add more.' },
 		{ id: 'lifted', hands: 'Close both fists to carry the clay, tilt it, and stretch it bigger.', mouse: null },
 		{ id: 'spun', hands: 'Pinch the Spin button, then hold a hand against the clay like a potter.', mouse: 'Turn on Spin, then hold Shift and press on the clay like a potter.' }
@@ -40,7 +52,22 @@
 		}
 	};
 
+	function readFeel() {
+		const feel = { ...FEEL };
+		try {
+			const kept = JSON.parse(read(FEEL_KEY) ?? '{}');
+			for (const { id, least, most } of SLIDERS) {
+				if (Number.isFinite(kept[id])) feel[id] = Math.min(most, Math.max(least, kept[id]));
+			}
+		} catch {
+			// Not something this page wrote.
+		}
+		return feel;
+	}
+
 	let root: HTMLElement;
+	const feel = $state(readFeel());
+	let tuning = $state(false);
 	let begun = $state(false);
 	let withMouse = $state(false);
 	let material = $state.raw<Material>(MATERIALS.find((m) => m.id === read(MATERIAL_KEY)) ?? MATERIALS[0]);
@@ -114,6 +141,12 @@
 		for (const button of root.querySelectorAll<HTMLButtonElement>('[data-pinch]')) button.toggleAttribute('data-aimed', aimed.has(button));
 	}
 
+	$effect(() => {
+		const { picture: _, ...rest } = feel;
+		sculptor.feel = rest;
+		write(FEEL_KEY, JSON.stringify(feel));
+	});
+
 	function choose(next: Material) {
 		material = sculptor.material = next;
 		write(MATERIAL_KEY, next.id);
@@ -167,7 +200,7 @@
 
 	const mice = new Map<number, MouseInput>();
 
-	/** Browsers slow down or pause a video that isn't in the page, so it sits here, out of sight. Metal reflects it. */
+	/** Browsers slow down or pause a video that isn't in the page, so it sits here, out of sight. The backdrop shows it, and metal reflects it. */
 	const video: Attachment = (node) => {
 		node.append(session.video);
 		if (session.video.srcObject) void session.video.play();
@@ -228,7 +261,7 @@
 			tick(Math.min(0.05, dt), calm.matches);
 			renderer!.draw(
 				sculptor,
-				{ aspect, mirror: session.mirror, still: calm.matches, video: session.status === 'running' ? session.video : null },
+				{ aspect, mirror: session.mirror, videoAspect: session.aspect, ghost: feel.picture * 0.42, still: calm.matches, video: session.status === 'running' ? session.video : null },
 				dt
 			);
 		});
@@ -310,6 +343,20 @@
 				</button>
 			{/each}
 		</div>
+		<section class="tuning" id="tuning" aria-label="Adjust the feel" hidden={!tuning}>
+			{#each SLIDERS as { id, name, low, high, least, most } (id)}
+				<label>
+					{name}
+					<!-- Evenly spaced by ratio, except the picture, which goes down to nothing. -->
+					<input
+						type="range" min={id === 'picture' ? 0 : Math.log(least)} max={id === 'picture' ? most : Math.log(most)} step="0.01"
+						bind:value={() => (id === 'picture' ? feel[id] : Math.log(feel[id])), (v) => (feel[id] = id === 'picture' ? v : Math.exp(v))}
+					/>
+					<span class="ends"><span>{low}</span><span>{high}</span></span>
+				</label>
+			{/each}
+			<button onclick={() => Object.assign(feel, FEEL)}>Back to usual</button>
+		</section>
 		<div class="bar">
 			<p class="lesson" role="status">
 				{#if handless}
@@ -327,6 +374,7 @@
 				<button data-pinch aria-pressed={spinning} onclick={toggleSpin}>Spin</button>
 				<button data-pinch onclick={() => sculptor.undo()} disabled={!canUndo}>Undo</button>
 				<button data-pinch onclick={() => sculptor.fresh()}>New lump</button>
+				<button data-pinch aria-expanded={tuning} aria-controls="tuning" onclick={() => (tuning = !tuning)}>Adjust</button>
 				<button data-pinch aria-pressed={audible} onclick={toggleSound}>Sound</button>
 				{#if lesson}<button data-pinch onclick={skipLessons}>Skip tips</button>
 				{:else}<button data-pinch onclick={showLessons}>Show tips</button>{/if}
@@ -424,6 +472,46 @@
 	[aria-pressed='true'] .swatch {
 		scale: 1.12;
 		box-shadow: 0 0 0 3px var(--dark), 0 0 0 6px #fff;
+	}
+
+	.tuning {
+		position: absolute;
+		top: 50%;
+		right: clamp(0.5rem, 1.6vw, 2rem);
+		translate: 0 -50%;
+		display: grid;
+		gap: 0.9rem;
+		width: min(16rem, 60vw);
+		max-height: 70vh;
+		overflow-y: auto;
+		padding: 1.1rem;
+		border-radius: 1.2rem;
+		background: rgb(0 0 0 / 0.38);
+	}
+	.tuning[hidden] {
+		display: none;
+	}
+	.tuning label {
+		display: grid;
+		font-weight: 600;
+	}
+	.tuning input {
+		width: 100%;
+		min-height: 1.8rem;
+		padding: 0;
+		accent-color: var(--sun);
+	}
+	.ends {
+		display: flex;
+		justify-content: space-between;
+		font-size: 0.85rem;
+		font-weight: 400;
+	}
+	.tuning button {
+		border-color: rgb(255 255 255 / 0.6);
+	}
+	.tools [aria-expanded='true'] {
+		border-color: rgb(255 255 255 / 0.75);
 	}
 
 	.bar {

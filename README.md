@@ -47,13 +47,16 @@ Shape a lump of clay with your bare hands. It also works with a mouse, without a
 | Push the clay in, or stroke it smooth | Open hand, from the side or towards the screen. Only straight fingers press | Shift-drag, or drag with the right button |
 | Pull it out | Pinch it and pull. Pull far enough and it tears off | Drag it |
 | Add more | Pinch the air beside it, hold while a lump grows, let go | Double-click |
-| Turn it | Close one fist and move or twist | Drag beside it |
+| Turn it | Close one fist and swing or twist it. The clay follows a little | Drag beside it |
+| Leave it spinning | Open the fist mid-swing. Close it again to stop | Let go mid-drag |
 | Carry, tilt and resize it | Close both fists | Scroll to resize |
 | Throw it like a pot | Turn on Spin and hold a hand against it | The same, with Shift |
 
-Clay holds every mark and dries slowly, wax is stiff and lets light through, liquid metal evens itself out and reflects you, and lava glows where you touch it. Space turns Spin on and off, and Z undoes. The sculpture is kept in the browser between visits.
+Clay holds every mark and dries slowly, wax is stiff and lets light through, liquid metal evens itself out and reflects you, lava glows where you touch it, and slime wobbles, droops and slowly sinks back. Space turns Spin on and off, and Z undoes. The sculpture is kept in the browser between visits.
 
-A webcam can't measure depth well, so hands get help. A hand beside the clay is level with its middle, and a hand in front hovers just above the surface, so a small reach always touches. The clay stops the hand you see and then gives way, faster the further you push, which also hides jitter. The limits are at the top of `sculptor.ts`.
+A webcam can't measure depth well, so hands get help. A hand beside the clay is level with its middle, and a hand in front hovers just above the surface, so a small reach always touches. Hands never go behind the clay: to work on the back, turn it round. The clay stops the hand you see and then gives way, faster the further you push, which also hides jitter.
+
+The Adjust button has sliders for softness, reach, steadiness, hand size and pinch size, and for how clearly the camera shows behind the clay. They are kept between visits. To make a setting the usual one, change the matching constant at the top of `sculptor.ts`.
 
 The code is in `apps/playground/src/lib/sculpt`: `volume.ts` is the clay, `sculptor.ts` handles gestures, `materials.ts` lists the materials, and `renderer.ts` and `shaders.ts` draw it. The clay is a 128³ grid of distances to its surface, so it can join and tear. Pushing and pulling move it with [regularized Kelvinlets](https://graphics.pixar.com/library/Kelvinlets/), which keep its volume: clay pushed in somewhere comes up around your hand. The first two have no browser code and are covered by tests.
 
