@@ -1,0 +1,10 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "handwavy",
+  "compatibility_date": "2026-12-26",
+  // Static files only, no Worker code.
+  "assets": { "directory": "./apps/playground/build" },
+  // handwavy.geekmango.com is connected in Cloudflare, not here, so the deploy token needs no access to the domain.
+  "workers_dev": false,
+  "preview_urls": false
+}
