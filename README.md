@@ -104,6 +104,6 @@ From 1.0.0, MediaPipe sends usage metrics to Google, has no documented way to tu
 
 ## Hosting
 
-Live at [handwavy.geekmango.com](https://handwavy.geekmango.com), on Cloudflare Workers static assets. Merging to `main` deploys it if CI passes. Settings are in `wrangler.jsonc`. GitHub needs the secret `CLOUDFLARE_API_TOKEN` and the variable `CLOUDFLARE_ACCOUNT_ID`.
+Live at [handwavy.geekmango.com](https://handwavy.geekmango.com), on Cloudflare Workers static assets. Merging to `main` deploys it if CI passes. Settings are in `wrangler.jsonc`. The domain is connected to the `handwavy` Worker in the Cloudflare dashboard, so the deploy token only needs Editor on that Worker. GitHub needs the secret `CLOUDFLARE_API_TOKEN` and the variable `CLOUDFLARE_ACCOUNT_ID`.
 
 There is no server: inference runs on each visitor's own device, so any static host works. The site must be on https, or browsers refuse camera access. A first visit downloads about 12 MB. WebGL is required.
